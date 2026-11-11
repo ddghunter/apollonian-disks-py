@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 from itertools import combinations
 
@@ -346,6 +346,39 @@ class ApollonianPacking:
     def propose_disks_for_face(self, face: Sequence[int]) -> list[KocikDisk]:
         """The disks tangent to the three disks of `face`, without adding them."""
         return compute_descartes_candidates([self._disks[index] for index in self._face(face)])
+
+    # ------------------------------------------------------------------
+    # Transforms
+    # ------------------------------------------------------------------
+    def dilate(self, factor: Scalar, center: tuple[Scalar, Scalar] = (0, 0)) -> None:
+        """Scale the whole packing by `factor` about `center`, in place.
+
+        Edges, faces, depths and indexes are unchanged, because a scaling of
+        the plane preserves tangency. A `max_curvature` limit is not rescaled:
+        after scaling up, faces that were beyond it may be within it, and the
+        next generate() looks at them again.
+        """
+        self._transform(lambda disk: disk.dilate(factor, center))
+        self._deferred_limit = None
+
+    def invert(self, circle: KocikDisk) -> None:
+        """Invert the whole packing through `circle`, in place.
+
+        Raises, changing nothing, if `circle` is not a finite disk or if any
+        disk passes through its center (the image would be a half-plane).
+        """
+        self._transform(lambda disk: disk.invert(circle))
+        self._deferred_limit = None
+
+    def translate(self, dx: Scalar, dy: Scalar) -> None:
+        """Move the whole packing by (dx, dy), in place. Deferred faces stay deferred."""
+        self._transform(lambda disk: disk.translate(dx, dy))
+
+    def _transform(self, image: Callable[[KocikDisk], KocikDisk]) -> None:
+        # Every image is computed before any is stored, so a failure changes nothing.
+        disks = [image(disk) for disk in self._disks]
+        self._disks = disks
+        self._keys = {disk.key for disk in disks}
 
     # ------------------------------------------------------------------
     # Internals
