@@ -282,3 +282,124 @@ class KocikDisk:
         ):
             raise ValueError("Serialized KocikDisk field `orientation` must be 1 or -1.")
         return cls(value["xDot"], value["yDot"], value["beta"], orientation, value.get("depth"))
+
+    # ------------------------------------------------------------------
+    # Operations
+    # ------------------------------------------------------------------
+    def add(self, other: KocikDisk) -> KocikDisk:
+        """Farey addition: componentwise on (x_dot, y_dot, beta). Not a geometric operation."""
+        return KocikDisk(
+            self.x_dot + other.x_dot,
+            self.y_dot + other.y_dot,
+            self.vector_beta + other.vector_beta,
+        )
+
+    def sub(self, other: KocikDisk) -> KocikDisk:
+        return KocikDisk(
+            self.x_dot - other.x_dot,
+            self.y_dot - other.y_dot,
+            self.vector_beta - other.vector_beta,
+        )
+
+    def inner_product(self, other: KocikDisk) -> Fraction:
+        """⟨D1, D2⟩ = x1·x2 + y1·y2 − (β1·γ2 + γ1·β2)/2."""
+        x1, y1, b1, g1 = self.as_4_vector
+        x2, y2, b2, g2 = other.as_4_vector
+        return x1 * x2 + y1 * y2 - (b1 * g2 + g1 * b2) / 2
+
+    def translate(self, dx: Scalar, dy: Scalar) -> KocikDisk:
+        """Move the disk by (dx, dy). Curvature does not change."""
+        flip = -1 if self.is_half_plane and self.orientation < 0 else 1
+        return KocikDisk(
+            self.x_dot * flip + to_fraction(dx, "dx") * self.effective_beta,
+            self.y_dot * flip + to_fraction(dy, "dy") * self.effective_beta,
+            self.beta,
+            self.orientation,
+            self.depth,
+        )
+
+    def invert(self, circle: KocikDisk) -> KocikDisk:
+        """The image of this disk under inversion in `circle`, which must be a finite disk."""
+        if not circle.is_disk:
+            raise ValueError("The inversion circle must be a finite disk.")
+        # gamma and the dotted coordinates are measured from the center of
+        # inversion, so move it to the origin first and move back at the end.
+        shifted = self.translate(-circle.x, -circle.y)
+        beta = None if self.is_point else shifted.gamma * circle.vector_beta**2
+        if beta == 0:
+            raise ValueError(
+                "Inversion resulted in a half-plane, but orientation handling "
+                "is not implemented yet."
+            )
+        return KocikDisk(shifted.x_dot, shifted.y_dot, beta, depth=self.depth).translate(
+            circle.x, circle.y
+        )
+
+    def dilate(self, factor: Scalar, center: tuple[Scalar, Scalar] = (0, 0)) -> KocikDisk:
+        """The image of this disk when the plane is scaled by `factor` about `center`.
+
+        Applied to every disk of a configuration this preserves tangency. A
+        negative factor is a scaling combined with a half-turn. Half-planes are
+        not supported. Compare `resize`, which changes one disk in place.
+        """
+        scale = to_fraction(factor, "factor")
+        if scale == 0:
+            raise ValueError("Dilation factor must not be zero.")
+        if self.is_half_plane:
+            raise ValueError("Dilation of a half-plane is not implemented yet.")
+        cx, cy = to_fraction(center[0], "center x"), to_fraction(center[1], "center y")
+        shifted = self.translate(-cx, -cy)
+        if self.is_point:
+            # A point has no radius; only its position scales.
+            moved = KocikDisk(shifted.x_dot * scale, shifted.y_dot * scale, None, depth=self.depth)
+        else:
+            sign = -1 if scale < 0 else 1
+            moved = KocikDisk(
+                shifted.x_dot * sign,
+                shifted.y_dot * sign,
+                shifted.vector_beta / abs(scale),
+                depth=self.depth,
+            )
+        return moved.translate(cx, cy)
+
+    def resize(self, factor: Scalar) -> KocikDisk:
+        """Multiply this one disk's curvature by `factor`, keeping its center.
+
+        Not a scaling of the plane: it does not preserve tangency. Use `dilate` for that.
+        """
+        scale = to_fraction(factor, "factor")
+        if scale <= 0:
+            raise ValueError("Resize factor must be positive.")
+        return KocikDisk(
+            self.x_dot * scale,
+            self.y_dot * scale,
+            None if self.beta is None else self.beta * scale,
+            self.orientation,
+            self.depth,
+        )
+
+    # ------------------------------------------------------------------
+    # Relations
+    # ------------------------------------------------------------------
+    def is_descartes_conjugate_of(self, other: KocikDisk) -> bool:
+        return self.inner_product(other) == -7
+
+    def is_perpendicular_to(self, other: KocikDisk) -> bool:
+        return self.inner_product(other) == 0
+
+    def is_tangent_to(self, other: KocikDisk) -> bool:
+        # A point is tangent to a disk when it lies on its boundary, which is
+        # an inner product of zero.
+        if self.is_point or other.is_point:
+            return self.is_perpendicular_to(other)
+        return self.inner_product(other) == -1
+
+    def point_of_tangency_with(self, other: KocikDisk) -> Point | None:
+        if not self.is_tangent_to(other):
+            return None
+        if self.is_point:
+            return Point(self.x, self.y)
+        if other.is_point:
+            return Point(other.x, other.y)
+        total = self.add(other)
+        return Point(total.x_dot / total.vector_beta, total.y_dot / total.vector_beta)
