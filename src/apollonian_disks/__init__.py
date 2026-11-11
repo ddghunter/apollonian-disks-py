@@ -8,10 +8,17 @@ from .disks import (
     format_rational,
     parse_rational,
 )
-from .packing import compute_descartes_candidates, is_descartes_configuration
+from .packing import (
+    DEFAULT_MAX_DISKS,
+    ApollonianPacking,
+    compute_descartes_candidates,
+    is_descartes_configuration,
+)
 
 __all__ = [
+    "DEFAULT_MAX_DISKS",
     "MAX_RATIONAL_LENGTH",
+    "ApollonianPacking",
     "EuclideanDisk",
     "KocikDisk",
     "Point",

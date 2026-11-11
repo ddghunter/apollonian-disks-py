@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 from itertools import combinations
 
-from .disks import DiskKey, KocikDisk
+from .disks import DiskKey, KocikDisk, Scalar, format_rational, to_fraction
 
 
 def _sqrt(value: Fraction) -> Fraction:
@@ -78,3 +78,342 @@ def is_descartes_configuration(disks: Sequence[KocikDisk]) -> bool:
     if not 3 <= len(disks) <= 4:
         raise ValueError("A Descartes configuration must consist of 3 or 4 disks.")
     return all(a.is_tangent_to(b) for a, b in combinations(disks, 2))
+
+
+Edge = tuple[int, int]
+Face = tuple[int, int, int]
+ProcessedFace = tuple[int, int, int, int]
+
+DEFAULT_MAX_DISKS = 200_000
+"""The ceiling on disk count when a packing is not given one."""
+
+
+def _is_index(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _check_max_disks(max_disks: object) -> None:
+    if max_disks != math.inf and not (_is_index(max_disks) and max_disks != 0):
+        raise ValueError("`max_disks` must be a positive integer or math.inf.")
+
+
+def _check_max_depth(max_depth: object) -> None:
+    if not _is_index(max_depth) or max_depth == 0:
+        raise ValueError("`max_depth` must be a positive integer.")
+
+
+def _resolve_max_curvature(value: object) -> Fraction:
+    message = "`max_curvature` must be an int, Fraction or rational string that is at least 1."
+    try:
+        max_curvature = to_fraction(value, "max_curvature")
+    except ValueError as error:
+        raise ValueError(f"{message} {error}") from None
+    if max_curvature < 1:
+        raise ValueError(message)
+    return max_curvature
+
+
+class ApollonianPacking:
+    """An Apollonian packing grown from seed disks, as a graph of tangencies.
+
+    Disks are indexed in the order they were added. An edge is a pair of
+    tangent disks; a face is three mutually tangent disks, which generation
+    completes with the disks tangent to all three.
+    """
+
+    _disks: list[KocikDisk]
+    _keys: set[DiskKey]
+    _parent_faces: list[Face | None]
+    _edges: dict[Edge, None] | None
+    _pending: dict[Face, None]
+    # Faces whose next disk was beyond the limit in force when they were
+    # processed. Set aside, not requeued, so generation under one limit
+    # finishes; a call with a different limit brings them back.
+    _deferred: dict[Face, None]
+    _processed: dict[ProcessedFace, None] | None
+    _deferred_limit: str | None
+    _max_curvature: Fraction | None
+    _max_depth: int | None
+    _max_disks: int | float
+
+    def __init__(
+        self,
+        initial_disks: Sequence[KocikDisk],
+        *,
+        max_curvature: Scalar | None = None,
+        max_depth: int | None = None,
+        max_disks: int | float = DEFAULT_MAX_DISKS,
+        track_edges: bool = True,
+        track_processed_faces: bool = False,
+    ) -> None:
+        self._configure(
+            initial_disks, max_curvature, max_depth, max_disks, track_edges, track_processed_faces
+        )
+        count = len(self._disks)
+
+        # Two seeds may touch or be apart, but not share interior. For
+        # oriented disks that is an inner product of at most -1; two outer
+        # disks always share the region far from both.
+        for i, j in combinations(range(count), 2):
+            a, b = self._disks[i], self._disks[j]
+            if (a.is_outer and b.is_outer) or a.inner_product(b) > -1:
+                raise ValueError(f"Seed disks {i} and {j} overlap.")
+
+        tangent = [
+            (i, j)
+            for i, j in combinations(range(count), 2)
+            if self._disks[i].is_tangent_to(self._disks[j])
+        ]
+        if self._edges is not None:
+            self._edges.update(dict.fromkeys(tangent))
+        linked = set(tangent)
+        for i, j, k in combinations(range(count), 3):
+            if {(i, j), (i, k), (j, k)} <= linked:
+                self._pending[(i, j, k)] = None
+
+        if not self._pending:
+            raise ValueError(
+                "Seed disks contain no three mutually tangent disks, so nothing can be generated."
+            )
+        in_some_face = {index for face in self._pending for index in face}
+        for index in range(count):
+            if index not in in_some_face:
+                raise ValueError(
+                    f"Seed disk {index} is not part of any three mutually tangent seed disks."
+                )
+
+    def _configure(
+        self,
+        disks: Sequence[KocikDisk],
+        max_curvature: object,
+        max_depth: object,
+        max_disks: int | float,
+        track_edges: bool,
+        track_processed_faces: bool,
+    ) -> None:
+        """Validate options and store the disks, without building the graph."""
+        if len(disks) < 3:
+            raise ValueError("At least 3 initial disks are required to form an Apollonian packing.")
+        if max_curvature is not None and max_depth is not None:
+            raise ValueError("Only one of `max_curvature` or `max_depth` may be specified.")
+        if max_depth is not None:
+            _check_max_depth(max_depth)
+        self._max_depth = max_depth  # type: ignore[assignment]
+        self._max_curvature = (
+            None if max_curvature is None else _resolve_max_curvature(max_curvature)
+        )
+        _check_max_disks(max_disks)
+        self._max_disks = max_disks
+        if len(disks) > max_disks:
+            raise ValueError(
+                f"{len(disks)} seed disks is more than the limit of {max_disks} disks (`max_disks`)."
+            )
+
+        # Generation supports finite disks only, so reject other seeds here
+        # and not part-way through a later generate() call.
+        for index, disk in enumerate(disks):
+            if not isinstance(disk, KocikDisk):
+                raise ValueError(f"Seed disk {index} is not a KocikDisk.")
+            if not disk.is_disk:
+                raise ValueError(
+                    f"Seed disk {index} is a {disk.geometry}; only finite disks are supported."
+                )
+
+        self._disks = []
+        self._keys = set()
+        self._parent_faces = []
+        for disk in disks:
+            self._append(disk, None)
+        self._edges = {} if track_edges else None
+        self._pending = {}
+        self._deferred = {}
+        self._processed = {} if track_processed_faces else None
+        self._deferred_limit = None
+
+    # ------------------------------------------------------------------
+    # State
+    # ------------------------------------------------------------------
+    @property
+    def disks(self) -> list[KocikDisk]:
+        return list(self._disks)
+
+    @property
+    def num_disks(self) -> int:
+        return len(self._disks)
+
+    @property
+    def edges(self) -> list[Edge]:
+        return list(self._edges or ())
+
+    @property
+    def pending_faces(self) -> list[Face]:
+        return list(self._pending)
+
+    @property
+    def deferred_faces(self) -> list[Face]:
+        return list(self._deferred)
+
+    @property
+    def processed_faces(self) -> list[ProcessedFace]:
+        """One (i, j, k, child) record per disk a face produced."""
+        return list(self._processed or ())
+
+    @property
+    def parent_faces(self) -> list[Face | None]:
+        """For each disk, the face it was generated from; None for a seed."""
+        return list(self._parent_faces)
+
+    @property
+    def track_edges(self) -> bool:
+        return self._edges is not None
+
+    @property
+    def track_processed_faces(self) -> bool:
+        return self._processed is not None
+
+    def has(self, disk: KocikDisk) -> bool:
+        """Whether a disk with exactly this geometry is in the packing."""
+        return disk.key in self._keys
+
+    # ------------------------------------------------------------------
+    # Generation
+    # ------------------------------------------------------------------
+    def generate(
+        self,
+        *,
+        max_curvature: Scalar | None = None,
+        max_depth: int | None = None,
+        max_disks: int | float | None = None,
+    ) -> None:
+        """Add every disk within the limit.
+
+        The limit is `max_depth` or `max_curvature`, from this call or the
+        constructor; a packing has one kind, never both. If the packing
+        reaches `max_disks` this raises, leaving a valid packing whose
+        remaining faces are still pending.
+        """
+        depth_limit, curvature_limit, disk_limit = self._resolve_limits(
+            max_curvature, max_depth, max_disks
+        )
+        self._revive_deferred(depth_limit, curvature_limit)
+
+        batch = list(self._pending)
+        self._pending.clear()
+        while batch:
+            try:
+                proposals = [
+                    (face, compute_descartes_candidates([self._disks[index] for index in face]))
+                    for face in batch
+                ]
+            except ValueError:
+                # Nothing from this batch was merged, so put it back.
+                self._pending.update(dict.fromkeys(batch))
+                raise
+
+            next_faces: dict[Face, None] = {}
+            for position, (face, candidates) in enumerate(proposals):
+                for candidate in candidates:
+                    if candidate.key in self._keys:
+                        continue
+                    if self._exceeds(candidate, depth_limit, curvature_limit):
+                        self._deferred[face] = None
+                        continue
+                    if len(self._disks) >= disk_limit:
+                        # Put this face and every face after it back, then the
+                        # faces of the disks already added. Redoing this face is
+                        # harmless: a disk it already added is then a duplicate.
+                        for unmerged, _ in proposals[position:]:
+                            self._pending[unmerged] = None
+                        self._pending.update(next_faces)
+                        raise ValueError(
+                            f"Generation stopped at the limit of {disk_limit} disks (`max_disks`). "
+                            "The packing is valid and the remaining faces are still pending; "
+                            "pass a higher `max_disks` to continue."
+                        )
+
+                    index = self._append(candidate, face)
+                    i, j, k = face
+                    if self._edges is not None:
+                        for parent in face:
+                            self._edges[(parent, index)] = None
+                    if self._processed is not None:
+                        self._processed[(i, j, k, index)] = None
+                    for new_face in ((i, j, index), (i, k, index), (j, k, index)):
+                        next_faces[new_face] = None
+
+            batch = list(next_faces)
+
+    def propose_disks_for_face(self, face: Sequence[int]) -> list[KocikDisk]:
+        """The disks tangent to the three disks of `face`, without adding them."""
+        return compute_descartes_candidates([self._disks[index] for index in self._face(face)])
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+    def _append(self, disk: KocikDisk, parent_face: Face | None) -> int:
+        if disk.key in self._keys:
+            raise ValueError("Cannot add duplicate disk to packing.")
+        self._keys.add(disk.key)
+        self._disks.append(disk)
+        self._parent_faces.append(parent_face)
+        return len(self._disks) - 1
+
+    def _face(self, indexes: object) -> Face:
+        """Check three distinct disk indexes and return them sorted."""
+        count = len(self._disks)
+        if (
+            not isinstance(indexes, (list, tuple))
+            or len(indexes) != 3
+            or not all(_is_index(index) and index < count for index in indexes)
+            or len(set(indexes)) != 3
+        ):
+            raise ValueError(
+                f"{indexes!r} is not a valid face: expected three distinct disk indexes below {count}."
+            )
+        i, j, k = sorted(indexes)
+        return (i, j, k)
+
+    @staticmethod
+    def _exceeds(disk: KocikDisk, max_depth: int | None, max_curvature: Fraction | None) -> bool:
+        if max_depth is not None and (disk.depth or 0) > max_depth:
+            return True
+        return max_curvature is not None and abs(disk.vector_beta) > max_curvature
+
+    def _resolve_limits(
+        self, max_curvature: object, max_depth: object, max_disks: int | float | None
+    ) -> tuple[int | None, Fraction | None, int | float]:
+        # A packing has one kind of limit, set by the constructor or by a
+        # call: a depth limit and a curvature limit are never combined.
+        if (
+            (max_curvature is not None and max_depth is not None)
+            or (max_curvature is not None and self._max_depth is not None)
+            or (max_depth is not None and self._max_curvature is not None)
+        ):
+            raise ValueError("Only one of `max_curvature` or `max_depth` may be specified.")
+
+        if max_depth is not None:
+            _check_max_depth(max_depth)
+        depth: int | None = self._max_depth if max_depth is None else max_depth  # type: ignore[assignment]
+        curvature = (
+            self._max_curvature if max_curvature is None else _resolve_max_curvature(max_curvature)
+        )
+        if depth is None and curvature is None:
+            raise ValueError("Generation requires either `max_depth` or `max_curvature`.")
+
+        disk_limit = self._max_disks if max_disks is None else max_disks
+        _check_max_disks(disk_limit)
+        return depth, curvature, disk_limit
+
+    def _revive_deferred(self, max_depth: int | None, max_curvature: Fraction | None) -> None:
+        # Deferred faces were judged against one limit. Under a different
+        # limit they may be within range, so they go back in the queue.
+        # The text of this label is part of the JSON format.
+        if max_depth is not None:
+            limit = f"maxDepth:{max_depth}"
+        else:
+            assert max_curvature is not None
+            limit = f"maxCurvature:{format_rational(max_curvature)}"
+        if limit != self._deferred_limit:
+            self._pending.update(self._deferred)
+            self._deferred.clear()
+        self._deferred_limit = limit
