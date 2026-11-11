@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Sequence
 from fractions import Fraction
 from itertools import combinations
+from typing import Any
 
 from .disks import DiskKey, KocikDisk, Scalar, format_rational, to_fraction
 
@@ -90,6 +92,16 @@ DEFAULT_MAX_DISKS = 200_000
 
 def _is_index(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+_PARENT_FACE = re.compile(r"[0-9]+:[0-9]+:[0-9]+")
+
+
+def _parse_parent_face(text: object) -> Face | None:
+    if not isinstance(text, str) or _PARENT_FACE.fullmatch(text) is None:
+        return None
+    i, j, k = (int(part) for part in text.split(":"))
+    return (i, j, k)
 
 
 def _check_max_disks(max_disks: object) -> None:
@@ -379,6 +391,255 @@ class ApollonianPacking:
         disks = [image(disk) for disk in self._disks]
         self._disks = disks
         self._keys = {disk.key for disk in disks}
+
+    # ------------------------------------------------------------------
+    # JSON
+    # ------------------------------------------------------------------
+    def to_json(self) -> dict[str, Any]:
+        """The whole state as JSON-safe data, in the JavaScript library's format.
+
+        `max_disks` is not saved: it describes the machine doing the work,
+        not the packing.
+        """
+        disks = []
+        for disk, parent in zip(self._disks, self._parent_faces, strict=True):
+            record = disk.to_json()
+            if parent is not None:
+                record["parentFace"] = ":".join(map(str, parent))
+            disks.append(record)
+
+        state: dict[str, Any] = {
+            "version": 1,
+            "disks": disks,
+            "edges": None if self._edges is None else [list(edge) for edge in self._edges],
+            "pendingFaces": [list(face) for face in self._pending],
+            "deferredFaces": [list(face) for face in self._deferred],
+            "processedFaces": (
+                None if self._processed is None else [list(face) for face in self._processed]
+            ),
+        }
+        if self._deferred_limit is not None:
+            state["deferredLimit"] = self._deferred_limit
+        if self._max_depth is not None:
+            state["maxDepth"] = self._max_depth
+        if self._max_curvature is not None:
+            state["maxCurvature"] = format_rational(self._max_curvature)
+        return state
+
+    @classmethod
+    def from_json(
+        cls,
+        state: object,
+        *,
+        verify: bool = False,
+        max_disks: int | float | None = None,
+        truncate: bool = False,
+    ) -> ApollonianPacking:
+        """Rebuild a packing from parsed `to_json` output.
+
+        The structure is checked (field types, exact coordinates, index
+        ranges, duplicates); the geometry is trusted, so edges and faces are
+        restored as written. Pass `verify=True` for data you do not control:
+        it checks that every edge and face is a tangency and that every
+        generated disk touches the face it came from. It does not prove the
+        packing is complete or free of overlaps.
+
+        A saved packing with more than `max_disks` disks is refused, unless
+        `truncate=True`: then only the first `max_disks` disks are loaded and
+        the faces of the disks left out go back to pending.
+        """
+        if not isinstance(state, dict):
+            raise ValueError("A serialized ApollonianPacking must be an object.")
+        if state.get("version") != 1:
+            raise ValueError(
+                f"Unsupported ApollonianPacking format version: {state.get('version')}."
+            )
+
+        def array(name: str) -> list[Any]:
+            value = state.get(name)
+            if not isinstance(value, list):
+                raise ValueError(f"Serialized ApollonianPacking field `{name}` must be an array.")
+            return value
+
+        def array_or_null(name: str) -> list[Any] | None:
+            return None if state.get(name) is None else array(name)
+
+        limit = DEFAULT_MAX_DISKS if max_disks is None else max_disks
+        _check_max_disks(limit)
+
+        saved = array("disks")
+        edges = array_or_null("edges")
+        pending = list(array("pendingFaces"))
+        deferred = array("deferredFaces")
+        processed = array_or_null("processedFaces")
+
+        if len(saved) > limit:
+            if not truncate:
+                raise ValueError(
+                    f"The saved packing has {len(saved)} disks, more than the limit of {limit} "
+                    "(`max_disks`). Pass a higher `max_disks`, or `truncate=True` to load only "
+                    "the first disks."
+                )
+            cut = int(limit)
+
+            # Records that name a disk being left out are dropped. Anything
+            # malformed is kept, so the checks below still reject it.
+            def kept(entry: Any) -> bool:
+                return not isinstance(entry, list) or all(
+                    not _is_index(item) or item < cut for item in entry
+                )
+
+            def face_key(entry: Any) -> Any:
+                is_face = isinstance(entry, list) and len(entry) == 3 and all(map(_is_index, entry))
+                return tuple(sorted(entry)) if is_face else None
+
+            edges = None if edges is None else [entry for entry in edges if kept(entry)]
+            processed = None if processed is None else [entry for entry in processed if kept(entry)]
+            pending = [entry for entry in pending if kept(entry)]
+            deferred = [entry for entry in deferred if kept(entry)]
+
+            # The face that produced a left-out disk has work to do again. It
+            # may also be deferred, when its other disk was beyond the limit;
+            # it is then pending instead, and processing defers it once more.
+            pending_keys = {face_key(entry) for entry in pending}
+            reopened = set()
+            for index, entry in enumerate(saved[cut:], start=cut):
+                parent = entry.get("parentFace") if isinstance(entry, dict) else None
+                if parent is None:
+                    raise ValueError(
+                        f"Cannot load only the first {cut} disks: disk {index} is a seed disk, "
+                        "and seed disks cannot be left out."
+                    )
+                face = _parse_parent_face(parent)
+                if face is None:
+                    raise ValueError(
+                        f"Serialized disk {index} has a `parentFace` that is not a valid face."
+                    )
+                key = tuple(sorted(face))
+                if all(item < cut for item in face) and key not in pending_keys:
+                    pending_keys.add(key)
+                    reopened.add(key)
+                    pending.append(list(face))
+            deferred = [entry for entry in deferred if face_key(entry) not in reopened]
+            saved = saved[:cut]
+
+        disks = []
+        parents: list[Face | None] = []
+        for index, entry in enumerate(saved):
+            disks.append(KocikDisk.from_json(entry))
+            parent = entry.get("parentFace")
+            face = _parse_parent_face(parent)
+            if parent is not None and face is None:
+                raise ValueError(
+                    f"Serialized disk {index} has a `parentFace` that is not a valid face."
+                )
+            parents.append(face)
+
+        max_curvature = state.get("maxCurvature")
+        if max_curvature is not None and not isinstance(max_curvature, str):
+            raise ValueError(
+                "Serialized ApollonianPacking field `maxCurvature` must be a rational string."
+            )
+        deferred_limit = state.get("deferredLimit")
+        if deferred_limit is not None and not isinstance(deferred_limit, str):
+            raise ValueError("Serialized ApollonianPacking field `deferredLimit` must be a string.")
+
+        packing = cls.__new__(cls)
+        packing._configure(
+            disks,
+            max_curvature,
+            state.get("maxDepth"),
+            limit,
+            edges is not None,
+            processed is not None,
+        )
+        packing._parent_faces = parents
+        packing._deferred_limit = deferred_limit
+        count = len(disks)
+
+        def indexes(entry: Any, length: int, what: str) -> list[int]:
+            if (
+                not isinstance(entry, list)
+                or len(entry) != length
+                or not all(_is_index(item) and item < count for item in entry)
+            ):
+                raise ValueError(
+                    f"Serialized {what} {entry!r} must be {length} disk indexes below {count}."
+                )
+            return entry
+
+        if packing._edges is not None:
+            for entry in edges or []:
+                i, j = sorted(indexes(entry, 2, "edge"))
+                if i == j or (i, j) in packing._edges:
+                    raise ValueError(f"Serialized edge [{i},{j}] is a self-loop or a duplicate.")
+                packing._edges[(i, j)] = None
+
+        for what, entries, store in (
+            ("pending", pending, packing._pending),
+            ("deferred", deferred, packing._deferred),
+        ):
+            for entry in entries:
+                face = packing._face(indexes(entry, 3, f"{what} face"))
+                if face in packing._pending or face in packing._deferred:
+                    raise ValueError(f"Serialized {what} face {entry!r} is a duplicate.")
+                store[face] = None
+
+        if packing._processed is not None:
+            for entry in processed or []:
+                *parent_indexes, child = indexes(entry, 4, "processed face")
+                record = (*packing._face(parent_indexes), child)
+                if record in packing._processed:
+                    raise ValueError(f"Serialized processed face {entry!r} is a duplicate.")
+                packing._processed[record] = None
+
+        if verify:
+            packing._verify()
+        return packing
+
+    def _verify(self) -> None:
+        # Checks restored geometry: every edge and face is a tangency, and
+        # every generated disk touches the face it came from.
+        def tangent(i: int, j: int) -> bool:
+            return self._disks[i].is_tangent_to(self._disks[j])
+
+        def is_face(face: Sequence[int]) -> bool:
+            return all(tangent(i, j) for i, j in combinations(face, 2))
+
+        for i, j in self._edges or ():
+            if not tangent(i, j):
+                raise ValueError(f"Serialized edge [{i},{j}] joins disks that are not tangent.")
+
+        for what, faces in (("pending", self._pending), ("deferred", self._deferred)):
+            for face in faces:
+                if not is_face(face):
+                    raise ValueError(
+                        f"Serialized {what} face {list(face)} is not three mutually tangent disks."
+                    )
+
+        for i, j, k, child in self._processed or ():
+            if not is_face((i, j, k)):
+                raise ValueError(
+                    f"Serialized processed face [{i},{j},{k}] is not three mutually tangent disks."
+                )
+            if not all(tangent(parent, child) for parent in (i, j, k)):
+                raise ValueError(
+                    f"Serialized processed face [{i},{j},{k}]: disk {child} is not tangent to its face."
+                )
+
+        for index, parent_face in enumerate(self._parent_faces):
+            if parent_face is None:
+                continue
+            try:
+                face = self._face(parent_face)
+            except ValueError:
+                raise ValueError(
+                    f"Serialized disk {index} has a `parentFace` that is not a valid face."
+                ) from None
+            if index in face or not all(tangent(parent, index) for parent in face):
+                raise ValueError(
+                    f"Serialized disk {index} is not tangent to its parent face {list(parent_face)}."
+                )
 
     # ------------------------------------------------------------------
     # Internals
