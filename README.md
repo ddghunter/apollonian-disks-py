@@ -1,194 +1,113 @@
 # apollonian-disks
 
-A Python library for working with **Apollonian geometry** using the Kocik disk formalism.
+Exact Apollonian disk packings in Kocik's disk coordinates: generation,
+transformation and inversion with rational arithmetic.
 
-This package provides a mathematically consistent representation of disks, half-planes, and points, along with tools for computing geometric relationships such as tangency, orthogonality, and Descartes conjugacy.
+This is the Python port of
+[apollonian-disks-js](https://github.com/ddghunter/apollonian-disks-js). Both
+libraries generate the same packings in the same order and read each other's
+JSON.
 
----
+Every value is a `fractions.Fraction`. There is no floating point, so
+tangency is decided exactly and a disk is never added twice.
 
-## 📌 Features
-
-- Unified representation of:
-  - Disks
-  - Half-planes
-  - Points
-- Exact geometric relationships via an inner product structure
-- Conversion between Euclidean and normalized (Kocik) coordinates
-- Support for:
-  - Tangency detection
-  - Perpendicularity
-  - Descartes conjugates
-- Clean, immutable data model
-- Designed for extension into:
-  - Apollonian packings
-  - Symbolic geometry (SymPy)
-  - High-performance computation (NumPy)
-
----
-
-## ✨ Design Highlights
-
-- Unified representation of edge cases (disks, half-planes, and points)
-- Inner-product-based geometry (avoids branching logic)
-- Designed to support both exact (symbolic) and numerical computation
-- Parallel implementations in TypeScript and Python
-
----
-
-## 📦 Installation
+## Install
 
 ```bash
 pip install apollonian-disks
 ```
 
----
+Python 3.11 or newer. No dependencies.
 
-## 🚀 Quick Example
+## Disks
+
+A disk with center (x, y) and signed radius r is stored as `x_dot = x/r`,
+`y_dot = y/r` and `beta = 1/r`. A negative radius is an outer disk: the
+region outside the circle.
 
 ```python
-from apollonian_disks import KocikDisk, EuclideanDisk
+from apollonian_disks import KocikDisk
 
-d1 = KocikDisk.from_euclidean(EuclideanDisk(0, 0, 1))
-d2 = KocikDisk.from_euclidean(EuclideanDisk(2, 0, 1))
+left = KocikDisk.from_euclidean("-1/2", 0, "1/2")
+right = KocikDisk.from_euclidean("1/2", 0, "1/2")
 
-print(d1.is_tangent_to(d2))  # True
-print(d1.point_of_tangency_with(d2)) # (1, 0)
+left.is_tangent_to(right)           # True
+left.point_of_tangency_with(right)  # Point(x=Fraction(0, 1), y=Fraction(0, 1))
+left.inner_product(right)           # Fraction(-1, 1)
 ```
 
----
+Values are an `int`, a `Fraction` or a rational string such as `"-7/3"`.
+Floats are refused, because `0.1` is not one tenth. The two exceptions carry
+meaning: `math.inf` as `beta` is a point, and `±math.inf` as a radius is an
+oriented half-plane.
 
-## 🧠 The Kocik Disk Model
+The inner product decides how two disks meet: −1 tangent, 0 perpendicular.
 
-Each disk is represented by three primary quantities:
+Disks are immutable. `translate`, `dilate`, `invert` and `resize` return new
+disks.
 
-- $\left( \dot{x}, \text{ } \dot{y} \right)$ — normalized center coordinates $\left( \frac{x}{r}, \text{ } \frac{y}{r} \right)$
-- $\beta$ — signed curvature $\left( \pm \frac{1}{r} \right)$ based on orientation
+## Packings
 
-From these, additional geometric quantities are derived:
-
-
-* Radius:
-    $\text{ } r = \frac{1}{|\beta|}$
-* Euclidean center:
-    $\text{ } \left( x = \frac{\dot{x}}{|\beta|}, \text{ } y = \frac{\dot{y}}{|\beta|} \right)$
-* Co-curvature: $\text{ } \gamma = \frac{\dot{x}^2 + \dot{y}^2 - 1}{\beta}$
-* Kocik embedding:
-    $\text{ } \left[ \dot{x}, \dot{y}, \beta, \gamma \right]$
-* Minkowski-style embedding:
-    $\text{ } \left[ \dot{x}, \dot{y}, \frac{\beta - \gamma}{2}, \frac{\beta + \gamma}{2} \right]$
-
-<br>
-
-This reduces geometric relationships to a simple inner product calculation.
-
----
-
-## 🔗 Geometric Relationships
-
-Given two disks `d1` and `d2`, define:
 ```python
-d1.inner_product(d2)
+from apollonian_disks import ApollonianPacking, KocikDisk
+
+seeds = [KocikDisk(0, 0, -1), KocikDisk(-1, 0, 2), KocikDisk(1, 0, 2)]
+packing = ApollonianPacking(seeds)
+packing.generate(max_curvature=50)
+
+packing.num_disks
+[disk.to_euclidean() for disk in packing.disks]
+packing.edges  # pairs of indexes of tangent disks
 ```
 
-This value determines the relationship:
-|   Relationship    | Value |
-|-------------------|-------|
-|Tangent            |  -1   |
-|Perpendicular      |  $\text{ }$ 0   |  
-|Descartes Conjugate|  -7   |
+Generation needs one limit, `max_depth` or `max_curvature`, given to the
+constructor or to `generate`. Calling `generate` again with a higher limit
+carries on from where it stopped.
 
----
+`max_disks` (200 000 by default) caps the size. Reaching it raises
+`ValueError` and leaves a valid packing; call `generate` with a higher
+`max_disks` to continue.
 
-## 🧩 Geometry Types
+`packing.dilate(factor, center)`, `packing.translate(dx, dy)` and
+`packing.invert(circle)` transform every disk in place and keep the graph.
+A `max_curvature` limit applies to disks as they are generated. A transform
+changes the curvature of the disks already there and removes none, so
+afterwards some may be beyond the limit.
 
-Each disk is classified as:
+Seeds must be finite disks that do not overlap, and each must belong to
+three mutually tangent seeds. Coordinates must be rational, and so must
+every disk generated from them; a completion that is not rational raises
+`ValueError`.
+
+## Saving
+
 ```python
-d.geometry
-# "disk" | "half-plane" | "point"
+import json
+
+text = json.dumps(packing.to_json())
+restored = ApollonianPacking.from_json(json.loads(text))
 ```
 
----
+The format is the one apollonian-disks-js writes. Pass `verify=True` to
+check the geometry of data you do not control.
 
-## 🔄 Euclidean Conversion
+A value is written as text of at most 1024 characters. Many transforms in a
+row can produce a longer one; it stays usable in memory, and `to_json` then
+raises `ValueError`.
 
-Convert between representations:
-```python
-k = KocikDisk.from_euclidean(...)
-e = k.to_euclidean_disk()
+## Not ported
 
-print(e.x, e.y, e.r)
+The JavaScript library's worker job protocol and `generateBatch`.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check
+uv run mypy --strict src
 ```
 
----
+## License
 
-## 🧪 Exact vs Numerical Computation
-
-The core API is designed to work with standard Python arithmetic, allowing future support for:
-
-- `float` (default)
-- `fractions.Fraction` (exact rational arithmetic)
-- `sympy` (symbolic computation)
-
-Optional extensions may include:
-
-- `NumPy` for vectorized computations
-- `SymPy` for symbolic manipulation
-
----
-
-## 🧱 Project Structure
-
-```
-apollonian_disks/
-├── disk.py
-├── types.py
-├── settings.py
-└── validate.py
-```
-
----
-
-## 🎯 Roadmap
-
-- Apollonian gasket generation
-- NumPy-accelerated batch operations
-- SymPy symbolic extensions
-- Visualization tools
-
----
-
-## 📖 Background
-
-This library is inspired by the geometric formalism of Kocik disks, which embed circle geometry into a higher-dimensional inner product space. This enables a unified treatment of:
-
-- Circles
-- Lines (half-planes)
-- Points
-
-and provides a natural framework for studying Apollonian packings and related structures.
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome. If you’re interested in:
-
-- geometry
-- mathematical physics
-- computational math
-
-feel free to open an issue or submit a pull request.
-
----
-
-## 📜 License
-
-MIT License
-
----
-
-## 🔬 Author Notes
-
-This project is part of a broader exploration into geometric structures underlying Apollonian packings and their connections to algebraic and physical frameworks.
-
-More to come...
+MIT
