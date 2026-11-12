@@ -1,3 +1,4 @@
+import math
 from fractions import Fraction
 from itertools import combinations
 
@@ -109,3 +110,47 @@ def test_invert_refusals():
         KocikDisk.from_euclidean(1, 0, 1).invert(UNIT)
     with pytest.raises(ValueError, match="finite disk"):
         LEFT.invert(KocikDisk(0, 0, None))
+
+
+def test_invert_moves_a_point():
+    assert KocikDisk(2, 0, None).invert(UNIT) == KocikDisk("1/2", 0, None)
+    circle = KocikDisk.from_euclidean(3, 1, 2)
+    point = KocikDisk(5, -2, None, depth=4)
+    image = point.invert(circle)
+    # The image is on the ray from the center, at distance r² / d.
+    assert image == KocikDisk("47/13", "1/13", None, depth=4)
+    assert image.invert(circle) == point
+    # A point on the circle stays where it is.
+    assert KocikDisk(0, 1, None).invert(UNIT) == KocikDisk(0, 1, None)
+    with pytest.raises(ValueError, match="center of inversion"):
+        KocikDisk(3, 1, None).invert(circle)
+
+
+def test_inverting_a_point_on_a_disk_keeps_it_on_the_image():
+    circle = KocikDisk.from_euclidean(3, 1, 2)
+    for a, b in combinations(WINDOW, 2):
+        if a.is_tangent_to(b):
+            x, y = a.point_of_tangency_with(b)
+            image = KocikDisk(x, y, None).invert(circle)
+            assert image.is_tangent_to(a.invert(circle))
+            assert image.is_tangent_to(b.invert(circle))
+
+
+@pytest.mark.parametrize("r", [math.inf, -math.inf])
+def test_translate_moves_a_half_plane_of_either_orientation(r):
+    half_plane = KocikDisk.from_euclidean(2, 3, r)
+    assert (half_plane.x, half_plane.y, half_plane.r) == (2, 3, r)
+    assert half_plane.translate(0, 0) == half_plane
+    moved = half_plane.translate(5, -2)
+    assert (moved.x, moved.y, moved.r) == (7, 1, r)
+    assert moved.translate(-5, 2) == half_plane
+    assert half_plane.translate(1, 1).translate(4, -3) == moved
+
+
+def test_resize_leaves_points_and_half_planes_where_they_are():
+    point = KocikDisk(2, 0, None, depth=1)
+    half_plane = KocikDisk(2, 3, 0, orientation=-1)
+    assert point.resize(3) == point
+    assert half_plane.resize(3) == half_plane
+    with pytest.raises(ValueError, match="positive"):
+        point.resize(0)

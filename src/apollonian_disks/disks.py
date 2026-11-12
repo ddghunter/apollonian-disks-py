@@ -199,12 +199,18 @@ class KocikDisk:
         return (norm - 1) / self.beta
 
     @property
+    def _position_divisor(self) -> Fraction:
+        # x_dot = x * this. A half-plane stores its coordinates multiplied by
+        # its orientation, as from_euclidean writes them.
+        return Fraction(self.orientation) if self.beta == 0 else self.effective_beta
+
+    @property
     def x(self) -> Fraction:
-        return self.x_dot / self.effective_beta
+        return self.x_dot / self._position_divisor
 
     @property
     def y(self) -> Fraction:
-        return self.y_dot / self.effective_beta
+        return self.y_dot / self._position_divisor
 
     @property
     def r(self) -> Fraction | float:
@@ -309,10 +315,9 @@ class KocikDisk:
 
     def translate(self, dx: Scalar, dy: Scalar) -> KocikDisk:
         """Move the disk by (dx, dy). Curvature does not change."""
-        flip = -1 if self.is_half_plane and self.orientation < 0 else 1
         return KocikDisk(
-            self.x_dot * flip + to_fraction(dx, "dx") * self.effective_beta,
-            self.y_dot * flip + to_fraction(dy, "dy") * self.effective_beta,
+            self.x_dot + to_fraction(dx, "dx") * self._position_divisor,
+            self.y_dot + to_fraction(dy, "dy") * self._position_divisor,
             self.beta,
             self.orientation,
             self.depth,
@@ -325,15 +330,21 @@ class KocikDisk:
         # gamma and the dotted coordinates are measured from the center of
         # inversion, so move it to the origin first and move back at the end.
         shifted = self.translate(-circle.x, -circle.y)
-        beta = None if self.is_point else shifted.gamma * circle.vector_beta**2
-        if beta == 0:
+        beta = shifted.gamma * circle.vector_beta**2
+        if self.is_point:
+            # A point at distance d from the center goes to distance r²/d on
+            # the same ray; here beta is d²/r².
+            if beta == 0:
+                raise ValueError("The center of inversion has no image.")
+            image = KocikDisk(shifted.x_dot / beta, shifted.y_dot / beta, None, depth=self.depth)
+        elif beta == 0:
             raise ValueError(
                 "Inversion resulted in a half-plane, but orientation handling "
                 "is not implemented yet."
             )
-        return KocikDisk(shifted.x_dot, shifted.y_dot, beta, depth=self.depth).translate(
-            circle.x, circle.y
-        )
+        else:
+            image = KocikDisk(shifted.x_dot, shifted.y_dot, beta, depth=self.depth)
+        return image.translate(circle.x, circle.y)
 
     def dilate(self, factor: Scalar, center: tuple[Scalar, Scalar] = (0, 0)) -> KocikDisk:
         """The image of this disk when the plane is scaled by `factor` about `center`.
@@ -369,17 +380,17 @@ class KocikDisk:
     def resize(self, factor: Scalar) -> KocikDisk:
         """Multiply this one disk's curvature by `factor`, keeping its center.
 
-        Not a scaling of the plane: it does not preserve tangency. Use `dilate` for that.
+        Not a scaling of the plane: it does not preserve tangency. Use `dilate`
+        for that. A point or a half-plane has no curvature to change and is
+        returned as it is.
         """
         scale = to_fraction(factor, "factor")
         if scale <= 0:
             raise ValueError("Resize factor must be positive.")
+        if not self.is_disk:
+            return self
         return KocikDisk(
-            self.x_dot * scale,
-            self.y_dot * scale,
-            None if self.beta is None else self.beta * scale,
-            self.orientation,
-            self.depth,
+            self.x_dot * scale, self.y_dot * scale, self.vector_beta * scale, depth=self.depth
         )
 
     # ------------------------------------------------------------------
