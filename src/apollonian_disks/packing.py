@@ -334,6 +334,8 @@ class ApollonianPacking:
                         # Put this face and every face after it back, then the
                         # faces of the disks already added. Redoing this face is
                         # harmless: a disk it already added is then a duplicate.
+                        # It is deferred again then, if it was deferred just now.
+                        self._deferred.pop(face, None)
                         for unmerged, _ in proposals[position:]:
                             self._pending[unmerged] = None
                         self._pending.update(next_faces)
@@ -450,7 +452,7 @@ class ApollonianPacking:
         """
         if not isinstance(state, dict):
             raise ValueError("A serialized ApollonianPacking must be an object.")
-        if state.get("version") != 1:
+        if state.get("version") != 1 or isinstance(state.get("version"), bool):
             raise ValueError(
                 f"Unsupported ApollonianPacking format version: {state.get('version')}."
             )
@@ -701,12 +703,13 @@ class ApollonianPacking:
     def _revive_deferred(self, max_depth: int | None, max_curvature: Fraction | None) -> None:
         # Deferred faces were judged against one limit. Under a different
         # limit they may be within range, so they go back in the queue.
-        # The text of this label is part of the JSON format.
+        # The text of this label is part of the JSON format. It is built
+        # without format_rational so that a long limit fails on saving, not here.
         if max_depth is not None:
             limit = f"maxDepth:{max_depth}"
         else:
             assert max_curvature is not None
-            limit = f"maxCurvature:{format_rational(max_curvature)}"
+            limit = f"maxCurvature:{max_curvature}"
         if limit != self._deferred_limit:
             self._pending.update(self._deferred)
             self._deferred.clear()

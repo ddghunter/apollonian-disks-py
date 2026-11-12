@@ -135,7 +135,7 @@ class KocikDisk:
             sign = 1 if orientation == 1 else -1
         else:
             sign = -1 if exact < 0 else 1
-            if orientation is not None and orientation != sign:
+            if orientation is not None and (isinstance(orientation, bool) or orientation != sign):
                 raise ValueError(
                     f"Orientation passed ({orientation}) does not match the sign of beta ({exact})."
                 )
@@ -347,7 +347,11 @@ class KocikDisk:
             raise ValueError("Dilation factor must not be zero.")
         if self.is_half_plane:
             raise ValueError("Dilation of a half-plane is not implemented yet.")
-        cx, cy = to_fraction(center[0], "center x"), to_fraction(center[1], "center y")
+        try:
+            x, y = center
+        except (TypeError, ValueError):
+            raise ValueError("Dilation center must be a pair (x, y).") from None
+        cx, cy = to_fraction(x, "center x"), to_fraction(y, "center y")
         shifted = self.translate(-cx, -cy)
         if self.is_point:
             # A point has no radius; only its position scales.

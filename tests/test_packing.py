@@ -204,3 +204,29 @@ def test_returned_lists_are_copies():
     assert packing.num_disks == 3
     assert len(packing.edges) == 3
     assert packing.pending_faces == [(0, 1, 2)]
+
+
+def test_a_packing_stopped_at_the_ceiling_can_be_saved_and_reloaded():
+    # The first completion of the face is beyond the curvature limit and the
+    # second meets the ceiling, so the face is put back; it must not also
+    # stay deferred, or the saved state lists it twice.
+    packing = ApollonianPacking([LEFT, RIGHT, TOP], max_curvature=10, max_disks=3)
+    with pytest.raises(ValueError, match="max_disks"):
+        packing.generate()
+    assert packing.pending_faces == [(0, 1, 2)]
+    assert packing.deferred_faces == []
+
+    restored = ApollonianPacking.from_json(packing.to_json())
+    restored.generate(max_disks=100)
+    packing.generate(max_disks=100)
+    assert restored.to_json() == packing.to_json()
+    assert (0, 1, 2) in packing.deferred_faces
+
+
+def test_a_curvature_limit_too_long_to_write_does_not_stop_generation():
+    packing = ApollonianPacking(SEEDS, max_curvature=10**1024)
+    with pytest.raises(ValueError, match="max_disks"):
+        packing.generate(max_disks=5)
+    assert packing.num_disks == 5
+    with pytest.raises(ValueError, match="limit is 1024"):
+        packing.to_json()

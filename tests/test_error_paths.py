@@ -69,3 +69,20 @@ def test_verify_rejects_a_processed_face_that_is_not_a_tangent_triple():
     ApollonianPacking.from_json(state)
     with pytest.raises(ValueError, match="not three mutually tangent"):
         ApollonianPacking.from_json(state, verify=True)
+
+
+def test_true_is_not_the_number_one():
+    state = ApollonianPacking(SEEDS).to_json()
+    state["version"] = True
+    with pytest.raises(ValueError, match="format version"):
+        ApollonianPacking.from_json(state)
+    with pytest.raises(ValueError, match="Orientation"):
+        KocikDisk(0, 0, 1, orientation=True)
+
+
+@pytest.mark.parametrize("center", [(0,), (0, 0, 0), 5, None])
+def test_dilate_rejects_a_center_that_is_not_a_pair(center):
+    with pytest.raises(ValueError, match="center"):
+        KocikDisk(0, 0, 1).dilate(2, center)
+    with pytest.raises(ValueError, match="center"):
+        ApollonianPacking(SEEDS).dilate(2, center)
