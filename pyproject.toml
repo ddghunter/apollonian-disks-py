@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Seth Lawrence" }]
 license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["apollonian", "apollonian-packing", "circle-packing", "descartes-theorem", "kocik", "exact-arithmetic"]
 classifiers = [
   "Development Status :: 3 - Alpha",
