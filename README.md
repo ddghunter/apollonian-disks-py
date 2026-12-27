@@ -13,8 +13,8 @@ coordinate and nothing to install but the package itself. The disks use the
 coordinates introduced by Jerzy Kocik.
 
 **Working in JavaScript or TypeScript?** Use the sister library,
-[apollonian-disks-js](https://github.com/ddghunter/apollonian-disks-js). It
-generates the same packings and reads the same files.
+[apollonian-disks-js](https://github.com/ddghunter/apollonian-disks-js). The two
+can open each other's saved packings.
 
 ## Quick Start
 
@@ -139,8 +139,7 @@ raises `ValueError`.
 | Dependencies | None | `fraction.js` |
 | Saved packings | Same JSON | Same JSON |
 
-**Not ported:** the JavaScript library's worker job protocol and
-`generateBatch`.
+Each library has its own API and version number. They share the JSON format.
 
 The project began with Jerzy Kocik's request for an interactive disk
 dashboard. The JavaScript library
@@ -162,8 +161,8 @@ This is version 0.1.0. Names and behavior may change before 1.0.
 
 Pull requests are welcome, whether you bring math, code, a clearer
 explanation or a picture. A failing test or a small example is a good first
-one. If your change affects the order of disks or the saved JSON, say so,
-because the JavaScript library has to match.
+one. If your change affects the saved JSON, say so, because the JavaScript
+library reads it too. [Design](docs/design.md) describes how each part behaves.
 
 ## Development
 

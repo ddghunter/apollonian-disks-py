@@ -4,27 +4,22 @@
 
 ## Purpose and authority
 
-This is the Python port of
-[apollonian-disks-js](https://github.com/ddghunter/apollonian-disks-js): exact
-Kocik disks, Apollonian packing generation, whole-packing transforms, and JSON
-that either library reads.
+This is the Python library `apollonian-disks`: exact Kocik disks, Apollonian
+packing generation, whole-packing transforms, and saving and restoring.
 
-In order of authority (`docs/` is not tracked in git, so a checkout may lack
-the spec and the plan):
+In order of authority:
 
-1. The design spec, `docs/superpowers/specs/2026-11-11-python-port-design.md`.
-   Where it is silent, the behavior of the JS library is the compatibility
-   reference.
-2. The [README](README.md), which is the contract with users.
-3. The implementation plan, `docs/superpowers/plans/2026-11-11-python-port.md`.
-   It cannot override the spec. Its commands, commits included, record the
-   original implementation workflow; they do not authorize executing those
-   steps in the current task.
+1. The [README](README.md), which is the contract with users.
+2. The [design](docs/design.md), which gives the exact behavior of each part.
 
-Differences from JS are deliberate only when the spec states them (its
-"Out of scope" and "Approach" sections) or the README does ("Not ported"):
-no worker jobs or `generateBatch`, `ValueError` for every error, snake_case
-names, `KocikDisk` objects in place of string records.
+A checkout may also have working notes under `docs/superpowers/`, which is not
+tracked in git. They explain how the code got here. They do not override these
+documents, and the commands in them, commits included, are history, not
+instructions.
+
+[apollonian-disks-js](https://github.com/ddghunter/apollonian-disks-js) is a
+sister library, not a specification. Each has its own API, behavior and
+version. They share the [JSON format](docs/design.md#json-format).
 
 ## Correctness invariants
 
@@ -33,8 +28,8 @@ names, `KocikDisk` objects in place of string records.
   and half-planes (`beta` is 0, with an orientation), and keep depths,
   orientations and indexes as integers. `math.inf` is accepted only as input
   marking a point or a half-plane.
-- Disks, edges and faces are generated in the same order as JS, so the same
-  seeds and limit serialize to identical JSON.
+- Generation is deterministic: the same seeds and limit give the same disks,
+  edges and faces in the same order.
 - Finite disks, points and half-planes are separate cases. An operation
   handles each one or raises; it never returns a guess.
 - Disks are immutable. A packing transform computes every image before it
@@ -45,15 +40,23 @@ names, `KocikDisk` objects in place of string records.
 
 ## Evidence and compatibility
 
-Matching JS proves compatibility, not mathematical correctness.
+Agreement with another program is not proof that the mathematics is right.
 
 - A geometry change needs expected values derived independently of the code,
   or a mathematical invariant such as involution or preserved tangency.
-- A change to ported behavior needs a focused comparison with JS, where JS
-  has that behavior: the same inputs, with equal results or equal JSON.
-- When the mathematics, the documents and the JS behavior disagree, report
-  the conflict. Do not quietly change the compatibility contract, and do not
-  edit a test only to make it agree with the implementation.
+- A change to the JSON format affects the JS library too. Say so, and check
+  that each library still loads what the other saves.
+- When the mathematics, the documents and the code disagree, report the
+  conflict. Do not edit a test only to make it agree with the implementation.
+
+## Skills
+
+Use the Superpowers and Ponytail skills for every task, if they are available:
+Superpowers for how to work (planning, test first, debugging, checking before
+claiming success) and Ponytail for keeping each change as small as it can be.
+Where a skill and this file disagree, follow this file. In particular, a skill
+does not authorize a commit or a push, and its plans and specs stay in
+`docs/superpowers/`. If they are not available, carry on without them.
 
 ## Workflow
 
@@ -76,7 +79,6 @@ hand.
 
 - Keep to what the task asks. A review-only task changes no files.
 - Leave unrelated changes in the working tree alone.
-- The JS library is normally checked out beside this repository. Reading it
-  does not authorize editing it. Report a defect found there; fix it only
-  when asked.
+- Work here does not authorize editing the JS library. Report a defect found
+  there; fix it only when asked.
 - Commit and push only when asked.

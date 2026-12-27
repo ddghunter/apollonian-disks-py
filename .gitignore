@@ -18,5 +18,5 @@ wheels/
 .coverage
 .DS_Store
 
-# Local design notes
-/docs/
+# Local working notes
+/docs/superpowers/
