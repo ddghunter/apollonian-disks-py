@@ -13,8 +13,10 @@ tangency is decided exactly and a disk is never added twice.
 
 ## Install
 
+The package is not on PyPI yet. For now, install it from GitHub:
+
 ```bash
-pip install apollonian-disks
+pip install git+https://github.com/ddghunter/apollonian-disks-py
 ```
 
 Python 3.11 or newer. No dependencies.
