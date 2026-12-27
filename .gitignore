@@ -17,3 +17,6 @@ wheels/
 .ruff_cache/
 .coverage
 .DS_Store
+
+# Local design notes
+/docs/

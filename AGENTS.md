@@ -9,13 +9,14 @@ This is the Python port of
 Kocik disks, Apollonian packing generation, whole-packing transforms, and JSON
 that either library reads.
 
-In order of authority:
+In order of authority (`docs/` is not tracked in git, so a checkout may lack
+the spec and the plan):
 
-1. The [design spec](docs/superpowers/specs/2026-11-11-python-port-design.md).
+1. The design spec, `docs/superpowers/specs/2026-11-11-python-port-design.md`.
    Where it is silent, the behavior of the JS library is the compatibility
    reference.
 2. The [README](README.md), which is the contract with users.
-3. The [implementation plan](docs/superpowers/plans/2026-11-11-python-port.md).
+3. The implementation plan, `docs/superpowers/plans/2026-11-11-python-port.md`.
    It cannot override the spec. Its commands, commits included, record the
    original implementation workflow; they do not authorize executing those
    steps in the current task.
